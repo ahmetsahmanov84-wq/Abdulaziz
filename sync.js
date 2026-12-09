@@ -157,7 +157,7 @@
   var el=null;
   function badge(){if(!document.body)return;
     if(!el){el=document.createElement('div');el.id='syncBadge';el.style.cssText='position:fixed;right:8px;bottom:8px;z-index:99999;font:12px system-ui;padding:3px 8px;border-radius:10px;background:#0008;color:#fff;pointer-events:none';document.body.appendChild(el)}
-    var off=!st.ok;el.textContent=off?'⚠ нет связи с сервером':(st.pending?'⟳ сохраняю…':'● общий сервер');el.style.background=off?'#b91c1c':'#0007'}
+    var off=!st.ok;el.style.maxWidth='90vw';el.textContent=off?'⚠ нет связи с сервером'+(st.err?': '+st.err.slice(0,90):''):(st.pending?'⟳ сохраняю…':'● общий сервер');el.style.background=off?'#b91c1c':'#0007'}
   var css=document.createElement('style');css.textContent='#reset{display:none!important}';document.head.appendChild(css); // сброс демо-данных стёр бы данные у всех
   document.addEventListener('DOMContentLoaded',badge);
 
