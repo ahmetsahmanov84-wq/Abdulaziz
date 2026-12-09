@@ -30,13 +30,14 @@
   }
   function implode(rows){ // строки базы -> объект кабинета
     var o={},arr={};
-    rows.forEach(function(r){if(r.deleted)return;
+    rows.forEach(function(r){if(r.deleted||svc(r))return;
       if(r.col==='_k'){if(!o[r.id])o[r.id]=[];return}
       if(r.col==='_v'){o[r.id]=r.data;return}
       (arr[r.col]=arr[r.col]||[]).push(r)});
     Object.keys(arr).forEach(function(c){o[c]=arr[c].sort(bySeq).map(function(r){return r.data})});
     return o;
   }
+  function svc(r){return r.col.charAt(0)==='~'} // отчёты об ошибках и т.п., не данные кабинета
   function bySeq(a,b){return (a.seq||0)-(b.seq||0)||(a.id<b.id?-1:a.id>b.id?1:0)}
 
   /* ---------- сеть ---------- */
@@ -62,12 +63,12 @@
   (function initial(){
     var all=[],from=0,PAGE=1000;
     try{
-      for(;;){var x=new XMLHttpRequest();x.open('GET',TABLE+'?select=col,id,data,deleted,seq,updated_at&order=col,id',false);
+      for(;;){var x=new XMLHttpRequest();x.open('GET',TABLE+'?select=col,id,data,deleted,seq,updated_at&col=not.like.~*&order=col,id',false);
         headers(x,{Range:from+'-'+(from+PAGE-1),'Range-Unit':'items'});x.send(null);
         if(x.status<200||x.status>=300)throw new Error(x.status+' '+x.responseText.slice(0,200));
         var page=JSON.parse(x.responseText||'[]');all=all.concat(page);if(page.length<PAGE)break;from+=PAGE}
-      all.forEach(function(r){seen(r);if(r.deleted)return;snap.set(rk(r),JSON.stringify(r.data));if(r.seq!=null)seqOf.set(rk(r),r.seq)});
-      if(all.some(function(r){return !r.deleted})){
+      all.forEach(function(r){seen(r);if(r.deleted||svc(r))return;snap.set(rk(r),JSON.stringify(r.data));if(r.seq!=null)seqOf.set(rk(r),r.seq)});
+      if(all.some(function(r){return !r.deleted&&!svc(r)})){
         var o=implode(all),old=null;try{old=JSON.parse(LS.getItem(KEY))}catch(e){}
         if(old&&old.savedAt)o.savedAt=old.savedAt;
         origSet.call(LS,KEY,JSON.stringify(o));
@@ -111,7 +112,7 @@
     var q='?select=col,id,data,deleted,seq,updated_at&order=updated_at.asc&limit=1000';
     if(since){var t=new Date(new Date(since).getTime()-15000).toISOString();q+='&updated_at=gt.'+encodeURIComponent(t)}
     return call('GET',q).then(function(rows){st.ok=true;st.err='';st.lastOk=Date.now();
-      (rows||[]).forEach(function(r){seen(r);var k=rk(r);if(r.seq!=null)seqOf.set(k,r.seq);
+      (rows||[]).forEach(function(r){seen(r);if(svc(r))return;var k=rk(r);if(r.seq!=null)seqOf.set(k,r.seq);
         var cur=snap.get(k);if(r.deleted?cur===undefined:cur===JSON.stringify(r.data)){pendingRemote.delete(k);return}
         pendingRemote.set(k,r)});
       badge();tryApply();
@@ -156,8 +157,8 @@
   /* ---------- значок состояния связи ---------- */
   var el=null;
   function badge(){if(!document.body)return;
-    if(!el){el=document.createElement('div');el.id='syncBadge';el.style.cssText='position:fixed;right:8px;bottom:8px;z-index:99999;font:12px system-ui;padding:3px 8px;border-radius:10px;background:#0008;color:#fff;pointer-events:none';document.body.appendChild(el)}
-    var off=!st.ok;el.style.maxWidth='90vw';el.textContent=off?'⚠ нет связи с сервером'+(st.err?': '+st.err.slice(0,90):''):(st.pending?'⟳ сохраняю…':'● общий сервер');el.style.background=off?'#b91c1c':'#0007'}
+    if(!el){el=document.createElement('div');el.id='syncBadge';el.style.cssText='position:fixed;right:0;top:calc(55% - 30px);z-index:99999;font:11px system-ui;padding:2px 6px;border-radius:8px 0 0 8px;background:#0008;color:#fff;pointer-events:none';document.body.appendChild(el)}
+    var off=!st.ok;el.style.maxWidth='90vw';el.textContent=off?'⚠ нет связи с сервером'+(st.err?': '+st.err.slice(0,90):''):(st.pending?'⟳ сохраняю':'● сервер');el.style.background=off?'#b91c1c':'#0007'}
   var css=document.createElement('style');css.textContent='#reset{display:none!important}';document.head.appendChild(css); // сброс демо-данных стёр бы данные у всех
   document.addEventListener('DOMContentLoaded',badge);
 
@@ -170,5 +171,6 @@
   document.addEventListener('visibilitychange',function(){if(!document.hidden&&!busy)enqueue(function(){return flush().then(pull)})});
   window.addEventListener('focusout',function(){setTimeout(tryApply,300)});
   window.SCHOOL_SYNC_STATE=st;
+  window.SCHOOL_SYNC_POST=function(rows){return call('POST','?on_conflict=col,id',rows,{Prefer:'resolution=merge-duplicates,return=minimal'})};
   window.SCHOOL_DB=function(){return window.__schoolDb?window.__schoolDb():null}; // для проверки и отладки
 })();

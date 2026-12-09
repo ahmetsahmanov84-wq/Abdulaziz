@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Отчёты об ошибках (тест)</title>
+<script src="config.js"></script>
+<style>
+body{font:15px/1.45 system-ui,sans-serif;max-width:900px;margin:0 auto;padding:16px}
+.c{border:1px solid #ccc;border-radius:10px;padding:10px 12px;margin:10px 0}
+.m{color:#666;font-size:13px}.err{border-color:#e5a3a3;background:#fff6f6}
+button{font:15px system-ui;padding:8px 12px;margin:4px 6px 4px 0;border-radius:8px;border:1px solid #999;background:#f4f4f4}
+button.on{background:#2563eb;color:#fff;border-color:#2563eb}pre{white-space:pre-wrap;font-size:12px;margin:6px 0 0}
+</style>
+</head>
+<body>
+<h1>Отчёты об ошибках</h1>
+<p class="m">От тестеров (кнопка «🐞 Ошибка») и автоматические сбои сайта. Новые сверху.</p>
+<p><button data-f="~bug" class="on">От людей</button><button data-f="~err">Сбои сайта</button><button id="copy">Скопировать всё</button></p>
+<div id="list">Загружаю…</div>
+<script>
+(function(){
+  var C=window.SCHOOL_SYNC||{},f='~bug',rows=[];
+  var esc=function(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})};
+  var dt=function(s){try{return new Date(s).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}catch(e){return s}};
+  function load(){document.getElementById('list').textContent='Загружаю…';
+    var h={apikey:C.key};if(!/^sb_/.test(C.key||''))h.Authorization='Bearer '+C.key;
+    fetch(C.url.replace(/\/+$/,'')+'/rest/v1/records?select=id,data,updated_at&col=eq.'+encodeURIComponent(f)+'&order=updated_at.desc&limit=500',{headers:h})
+      .then(function(r){if(!r.ok)throw new Error(r.status);return r.json()})
+      .then(function(r){rows=r;show()},function(e){document.getElementById('list').textContent='Не удалось загрузить: '+e.message})}
+  function line(d){return (f==='~bug'?'ОТЧЁТ':'СБОЙ')+' '+dt(d.at)+' · '+d.cabinet+' · '+d.userName+' · экран: '+(d.screen||'—')+'\n'+(d.text||d.message)+(d.source?'\n'+d.source:'')+'\n('+d.size+', '+d.device+')'}
+  function show(){var L=document.getElementById('list');
+    if(!rows.length){L.innerHTML='<p class="m">Пока ничего нет.</p>';return}
+    L.innerHTML=rows.map(function(r){var d=r.data||{};return '<div class="c'+(f==='~err'?' err':'')+'"><div class="m">'+esc(dt(d.at))+' · <b>'+esc(d.cabinet)+'</b> · '+esc(d.userName)+' · экран: '+esc(d.screen||'—')+'</div>'+
+      '<div>'+esc(d.text||d.message)+'</div>'+(d.source?'<pre>'+esc(d.source)+'</pre>':'')+'<div class="m">'+esc(d.size)+' · '+esc(d.device)+'</div></div>'}).join('')}
+  document.querySelectorAll('[data-f]').forEach(function(b){b.onclick=function(){f=b.dataset.f;document.querySelectorAll('[data-f]').forEach(function(x){x.classList.toggle('on',x===b)});load()}});
+  document.getElementById('copy').onclick=function(){var t=rows.map(function(r){return line(r.data||{})}).join('\n\n');
+    (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){document.getElementById('copy').textContent='Скопировано ✓'},function(){var a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();document.execCommand('copy');a.remove();document.getElementById('copy').textContent='Скопировано ✓'})};
+  load();
+})();
+</script>
+</body>
+</html>
