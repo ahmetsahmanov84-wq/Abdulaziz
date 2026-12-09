@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<script src="config.js"></script><script src="sync.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кабинет учителя</title>
+<meta name="claude:search" content="Сырой рабочий прототип кабинета учителя онлайн-школы: сегодняшние занятия, кнопка начала урока, журнал с посещаемостью, темой и домашним заданием, расписание с заявками, чаты с учениками и группами, зарплата. Простой интерфейс с боковым меню и таблицами.">
+<style>
+/* Сырой прототип кабинета учителя v1: дизайн намеренно простой, проверяем механику. Модель данных: shared/data-model.md (localStorage school_v1) */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#141414);--ink:light-dark(#111,#eee);--mut:light-dark(#666,#999);--line:light-dark(#ddd,#333);--soft:light-dark(#f4f4f4,#1e1e1e);--acc:#2563eb;--bad:#c0392b;--ok:#1e8e3e}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif;display:grid;grid-template-columns:210px 1fr;min-height:100vh}
+body.login{display:block}
+nav{border-right:1px solid var(--line);padding:12px;display:flex;flex-direction:column;gap:2px}
+nav b{padding:6px 8px 12px}nav a{padding:7px 8px;border-radius:6px;color:var(--ink);text-decoration:none}nav a.on{background:var(--soft);font-weight:600}
+.badge{background:var(--bad);color:#fff;border-radius:9px;padding:0 6px;font-size:12px;margin-left:4px}
+main{padding:16px 20px;max-width:1150px}
+h1{font-size:22px;margin:0 0 12px}h2{font-size:17px;margin:22px 0 8px}h3{font-size:15px;margin:14px 0 6px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.grow{flex:1}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.tile{border:1px solid var(--line);border-radius:6px;padding:10px}.tile.link[data-act]{cursor:pointer}.tile.link[data-act]:hover{border-color:var(--acc)}.tile div{font-size:22px;font-weight:600}
+table{width:100%;border-collapse:collapse;margin-bottom:6px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--mut);font-weight:500;font-size:13px}
+button,input,select,textarea{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 10px;min-height:36px}
+button{cursor:pointer;background:var(--soft)}a.btn{display:inline-flex;align-items:center;text-decoration:none;border:1px solid var(--acc);border-radius:6px;padding:6px 10px;min-height:36px}button.pri,a.btn{background:var(--acc);color:#fff;border-color:var(--acc)}button.del{color:var(--bad)}button:disabled{opacity:.5;cursor:default}
+.mut{color:var(--mut);font-size:13px}.bad{color:var(--bad)}.ok{color:var(--ok)}
+.card{border:1px solid var(--line);border-radius:6px;padding:10px;margin-bottom:8px}.card.off{opacity:.6}
+.sim{border:2px dashed var(--line);border-radius:8px;padding:12px;margin-bottom:12px}
+dialog{border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);width:min(440px,92vw)}
+dialog label{display:block;margin:8px 0}dialog label input,dialog label select,dialog label textarea{width:100%;margin-top:2px}
+.chat{display:grid;grid-template-columns:250px 1fr;border:1px solid var(--line);border-radius:6px;height:70vh}
+.contacts{border-right:1px solid var(--line);overflow:auto}.contacts div{padding:8px 10px;cursor:pointer;border-bottom:1px solid var(--line)}.contacts div.on{background:var(--soft)}
+.msgs{display:flex;flex-direction:column}.msgs .list{flex:1;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:6px}
+.m{max-width:75%;padding:6px 10px;border-radius:8px;background:var(--soft);overflow-wrap:anywhere}.m.me{align-self:flex-end;background:var(--acc);color:#fff}.m.me a{color:#fff}.m small{display:block;opacity:.7;font-size:11px}.m img{max-width:220px;display:block;border-radius:4px}.m audio{max-width:240px}
+.msgs form{display:flex;gap:6px;padding:8px;border-top:1px solid var(--line);flex-wrap:wrap}.msgs form input#msgIn{flex:1}
+.scroll{overflow-x:auto}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:8px 0 12px}.tab{border:1px solid var(--line);border-bottom:0;border-radius:6px 6px 0 0;background:var(--bg)}.tab.on{background:var(--soft);font-weight:600}
+.lf label{display:block;margin:8px 0}.lf input[type=text],.lf input[type=url],.lf textarea{width:100%}
+.rec{color:var(--bad);font-weight:600}
+@media(max-width:760px){body{grid-template-columns:1fr}nav{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line)}nav b,nav p{display:none}nav a{flex:none}.chat{grid-template-columns:1fr;height:auto}.contacts{max-height:200px;border-right:0;border-bottom:1px solid var(--line)}.msgs .list{min-height:300px}}
+</style>
+</head>
+<body>
+<nav id="nav"></nav>
+<main id="app">Загрузка…</main>
+<dialog id="dlg"><form id="dlgForm" method="dialog"></form></dialog>
+<input type="file" id="fileIn" hidden><input type="file" id="videoIn" accept="video/*" hidden>
+<script>
+{
+const KEY='school_v1',SESSION='school_v1_teacher_session',DIRECTOR='d1';
+const DAYS=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'],DAYS_FULL=['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье'];
+const MAX_FILE=300*1024,MAX_VOICE_SEC=60,DEFAULT_RATE=500,RECORD_HOURS=72;
+const uid=()=>Math.random().toString(36).slice(2,9);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad=n=>String(n).padStart(2,'0');
+const ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const parseYmd=s=>{const[y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
+const addDays=(d,n)=>{const x=new Date(d);x.setDate(x.getDate()+n);return x};
+const today=()=>ymd(new Date());
+const dayIdx=d=>(d.getDay()+6)%7;
+const monday=d=>addDays(new Date(d.getFullYear(),d.getMonth(),d.getDate()),-dayIdx(d));
+const ruDate=s=>{const d=parseYmd(s);return pad(d.getDate())+'.'+pad(d.getMonth()+1)+' '+DAYS[dayIdx(d)]};
+const hm=iso=>{const d=new Date(iso);return pad(d.getHours())+':'+pad(d.getMinutes())};
+const dt=iso=>{const d=new Date(iso);return pad(d.getDate())+'.'+pad(d.getMonth()+1)+' '+hm(iso)};
+const toMin=t=>{const[h,m]=t.split(':').map(Number);return h*60+m};
+const nowMin=()=>{const d=new Date();return d.getHours()*60+d.getMinutes()};
+const okLink=u=>/^https?:\/\/\S+$/i.test(String(u||'').trim());
+const iso=(dateStr,time)=>{const d=parseYmd(dateStr);const[h,m]=time.split(':').map(Number);d.setHours(h,m);return d.toISOString()};
+const nowIso=()=>new Date().toISOString();
+const money=n=>Number(n).toLocaleString('ru-RU')+' ₽';
+const sortL=a=>a.sort((x,y)=>(x.date+x.time).localeCompare(y.date+y.time));
+const kb=n=>n<1024?n+' Б':Math.round(n/1024)+' КБ';
+
+/* ---------- демо-данные (те же id, что в кабинете руководителя) ---------- */
+function seed(){
+  const db={users:[{id:DIRECTOR,role:'director',name:'Руководитель',phone:'',login:'admin',password:'admin123'},
+    {id:'c1',role:'care',name:'Отдел заботы',login:'care',password:'care2026',createdBy:DIRECTOR},
+    {id:'t1',role:'teacher',name:'Иванова Мария',login:'ivanova',password:'mat2026',phone:'+7 900 111-22-33',subject:'Таджвид',zoomLink:'https://zoom.us/j/1111111111',rate:500,createdBy:DIRECTOR},
+    {id:'t2',role:'teacher',name:'Петров Алексей',login:'petrov',password:'eng2026',phone:'+7 900 222-33-44',subject:'Чтение Корана',zoomLink:'https://zoom.us/j/2222222222',rate:600,createdBy:DIRECTOR},
+    {id:'s1',role:'student',name:'Алиев Тимур',login:'aliev',password:'ucheba1',phone:'+7 900 000-00-01',teacherId:'t1',groupId:'g1',createdBy:DIRECTOR},
+    {id:'s2',role:'student',name:'Кузнецова Ева',login:'kuznetsova',password:'ucheba2',phone:'+7 900 000-00-02',teacherId:'t1',groupId:'g1',createdBy:DIRECTOR},
+    {id:'s3',role:'student',name:'Ахмедов Рустам',login:'akhmedov',password:'ucheba3',phone:'+7 900 000-00-03',teacherId:'t1',groupId:null,createdBy:DIRECTOR},
+    {id:'s4',role:'student',name:'Смирнов Илья',login:'smirnov',password:'ucheba4',phone:'',teacherId:'t2',groupId:'g2',createdBy:DIRECTOR},
+    {id:'s5',role:'student',name:'Орлова Дина',login:'orlova',password:'ucheba5',phone:'',teacherId:'t2',groupId:'g2',createdBy:DIRECTOR},
+    {id:'s6',role:'student',name:'Ким Артём',login:'kim',password:'ucheba6',phone:'',teacherId:'t2',groupId:null,createdBy:DIRECTOR}],
+  groups:[{id:'g1',teacherId:'t1',name:'Таджвид-1',maxStudents:10},{id:'g2',teacherId:'t2',name:'Чтение B',maxStudents:2}],
+  slots:[],lessons:[],ratings:[],notes:[],payments:[],messages:[],changeRequests:[],checks:[],visits:[],careReports:[]};
+  const T=dayIdx(new Date()),now=nowIso();
+  const sl=(teacherId,day,time,dur,groupId,studentId,status)=>db.slots.push({id:uid(),teacherId,day,time,dur,groupId,studentId,status,reviewComment:'',createdAt:now,reviewedAt:status==='pending'?null:now});
+  sl('t1',T,'09:00',45,'g1',null,'approved');sl('t1',T,'15:00',45,null,'s3','approved');sl('t2',T,'12:00',60,'g2',null,'approved');sl('t2',T,'18:00',45,null,'s6','approved');
+  sl('t1',(T+2)%7,'10:00',45,'g1',null,'approved');sl('t2',(T+3)%7,'11:00',60,'g2',null,'approved');
+  sl('t2',(T+1)%7,'17:00',45,null,'s6','pending');sl('t1',(T+4)%7,'14:00',45,null,'s3','pending');
+  ensureLessons(db,ymd(addDays(monday(new Date()),-7)));
+  const t=today(),topics=['Махрадж букв горла','Правила нун сакина','Мадд табии','Сура Аль-Фатиха, чтение','Идгам с гунной'];
+  sortL(db.lessons.filter(l=>l.date<t)).forEach((l,i)=>{if(i%4===3)return;
+    l.conductedAt=iso(l.date,l.time);l.rate=db.users.find(u=>u.id===l.teacherId).rate;/* l.price ставит snapPrices() после загрузки */l.topic=topics[i%topics.length];l.homework='Повторить пройденное, прочитать 5 аятов';
+    l.attendance={};studentsOfLesson(db,l).forEach((s,j)=>l.attendance[s.id]=(i+j)%5===4?'absent':'present');
+    if(i%3!==2){l.videoUrl='https://drive.google.com/file/d/demo'+i;l.videoAt=l.conductedAt}});
+  db.notes.push({id:uid(),teacherId:'t1',studentId:'s3',text:'Путает тяжёлые и лёгкие буквы, дал доп. упражнения',at:now});
+  db.payments.push({id:uid(),kind:'to_teacher',userId:'t1',userName:'Иванова Мария',amount:2000,date:t,comment:'Аванс'},{id:uid(),kind:'from_student',userId:'s1',userName:'Алиев Тимур',amount:8000,date:t,comment:'Декабрь'});
+  db.messages.push({id:uid(),from:DIRECTOR,to:'t1',text:'Мария, добрый день! Не забудьте подтверждать уроки сразу после занятия.',at:now,readAt:null},
+    {id:uid(),from:'s3',to:'t1',text:'Ассаляму алейкум! Можно я сегодня подключусь на 5 минут позже?',at:now,readAt:null},
+    {id:uid(),from:'s1',to:null,groupId:'g1',text:'Домашнее задание сделал, отправлю голосовым вечером.',at:now,readBy:[]});
+  {const l=sortL(db.lessons.filter(l=>l.teacherId==='t1'&&l.conductedAt)).pop();if(l){db.visits.push({id:uid(),lessonId:l.id,careId:'c1',at:l.conductedAt});
+  db.checks.push({id:uid(),lessonId:l.id,careId:'c1',teacherId:'t1',quran:5,tajweed:4,discipline:4,attitude:5,remarks:'Двое учеников подключились с опозданием, урок начали без них.',recs:'Чаще давать ученикам читать вслух по очереди, чтобы каждый успел прочитать.',at:now,reply:null,teacherReadAt:null})}}
+  return db;
+}
+
+/* ---------- данные и правила ---------- */
+let db;try{db=JSON.parse(localStorage.getItem(KEY))}catch(e){}window.__schoolDb=function(){return db};
+if(!db||!db.users)db=seed();
+/* совместимость с данными кабинета руководителя: добавляем новые поля, если их ещё нет */
+function migrate(){
+  for(const k of['slots','lessons','ratings','notes','payments','messages','changeRequests','checks','visits','careReports','groups'])if(!Array.isArray(db[k]))db[k]=[];
+  /* ранний черновик учителя писал careRemarks — переносим в общий формат отдела заботы (checks) */
+  if(Array.isArray(db.careRemarks)){db.careRemarks.forEach(r=>{if(!r.lessonId)return;db.checks.push({id:r.id,lessonId:r.lessonId,careId:r.authorId,teacherId:r.teacherId,quran:null,tajweed:null,discipline:null,attitude:null,remarks:r.kind==='remark'?r.text:'',recs:r.kind==='remark'?'':r.text,at:r.at,reply:null,teacherReadAt:r.readAt})});delete db.careRemarks}
+  db.users.forEach(u=>{if(u.role==='teacher'&&u.rate==null)u.rate=DEFAULT_RATE});
+  if(!db.users.some(u=>u.role==='care'))db.users.push({id:'c1',role:'care',name:'Отдел заботы',login:'care',password:'care2026',createdBy:DIRECTOR});
+}
+/* Общее правило: данные хранятся в памяти устройства 1 год, старше — удаляются при открытии */
+const KEEP_DAYS=365;let storageOk=true;
+const save=()=>{try{db.savedAt=nowIso();localStorage.setItem(KEY,JSON.stringify(db));storageOk=true;return true}catch(e){storageOk=false;return false}};
+function purgeOld(){
+  const cut=ymd(addDays(new Date(),-KEEP_DAYS)),cutIso=addDays(new Date(),-KEEP_DAYS).toISOString();
+  db.lessons.filter(l=>l.date<cut&&l.videoFileId).forEach(l=>delFile(l.videoFileId));
+  db.lessons=db.lessons.filter(l=>l.date>=cut);
+  const ids=new Set(db.lessons.map(l=>l.id));
+  db.ratings=db.ratings.filter(r=>(r.at||'')>=cutIso&&(ids.has(r.lessonId)||!r.lessonId));
+  db.messages=db.messages.filter(m=>(m.at||'')>=cutIso);
+  db.notes=db.notes.filter(n=>(n.at||'')>=cutIso);
+  /* оплаты и зарплаты храним всегда (решено 09.12) */
+  db.slots=db.slots.filter(x=>x.status!=='rejected'||(x.reviewedAt||x.createdAt||'')>=cutIso);
+  db.changeRequests=db.changeRequests.filter(r=>(r.createdAt||'')>=cutIso);
+  db.checks=db.checks.filter(r=>(r.at||'')>=cutIso);db.visits=db.visits.filter(r=>(r.at||'')>=cutIso);
+}
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+
+/* Видео уроков: файлы большие, в localStorage не помещаются — храним в IndexedDB этого устройства (база school_v1_files).
+   В модели у урока только videoFileId, videoName, videoSize. На настоящем сервере файл будет загружаться на сервер. */
+const MAX_VIDEO=500*1024*1024,FDB='school_v1_files';
+function idb(){return new Promise((ok,no)=>{try{const q=indexedDB.open(FDB,1);q.onupgradeneeded=()=>q.result.createObjectStore('files');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)}catch(e){no(e)}})}
+async function fileOp(mode,fn){const d=await idb();return new Promise((ok,no)=>{const t=d.transaction('files',mode),st=t.objectStore('files'),q=fn(st);t.oncomplete=()=>ok(q&&q.result);t.onerror=t.onabort=()=>no(t.error)})}
+const putFile=(id,blob)=>fileOp('readwrite',s=>s.put(blob,id)),getFile=id=>fileOp('readonly',s=>s.get(id)),delFile=id=>fileOp('readwrite',s=>s.delete(id)).catch(()=>{});
+let videoUrlObj=null;
+let ME=null;try{ME=sessionStorage.getItem(SESSION)}catch(e){}
+const U=id=>db.users.find(u=>u.id===id);
+const G=id=>db.groups.find(g=>g.id===id);
+const L=id=>db.lessons.find(l=>l.id===id);
+const meU=()=>U(ME);
+const myGroups=()=>db.groups.filter(g=>g.teacherId===ME);
+const myStudents=()=>db.users.filter(u=>u.role==='student'&&!u.archivedAt&&u.teacherId===ME);
+const myLessons=()=>db.lessons.filter(l=>l.teacherId===ME);
+function studentsOfLesson(d,l){return d.users.filter(u=>u.role==='student'&&!u.archivedAt&&(l.studentId?u.id===l.studentId:u.groupId===l.groupId))}
+/* ученики урока: у проведённого — те, кто был в журнале; у остальных — текущий состав */
+function lessonStudents(l){
+  if(l.conductedAt&&l.attendance)return Object.keys(l.attendance).map(U).filter(Boolean);
+  const cur=studentsOfLesson(db,l),extra=l.attendance?Object.keys(l.attendance).map(U).filter(u=>u&&!cur.includes(u)):[];return[...cur,...extra]}
+const who=x=>(x.groupId?'Группа '+(G(x.groupId)?.name||'?'):(U(x.studentId)?.name||'?')+' (индив.)')+(x.origTeacherId&&x.origTeacherId!==x.teacherId?' · замена за '+(U(x.origTeacherId)?.name||'?'):'');
+const lessonLink=l=>l.link||meU()?.zoomLink||'';
+const rateOf=t=>Number(t?.rate??DEFAULT_RATE);
+/* цена урока с ученика — как в кабинете руководителя (data-model v3.1): тариф по размеру группы на момент «проведён» */
+const DEFAULT_TARIFFS=[{min:1,max:1,price:1000},{min:2,max:2,price:750},{min:3,max:3,price:500},{min:4,max:6,price:400},{min:7,max:10,price:300}];
+const lessonSize=l=>l.studentId?1:db.users.filter(u=>u.role==='student'&&!u.archivedAt&&u.groupId===l.groupId).length;
+const tariffFor=n=>{if(n<1)return 0;const T=db.settings?.tariffs?.length?db.settings.tariffs:DEFAULT_TARIFFS;const t=T.find(x=>n>=x.min&&n<=x.max)||T[T.length-1];return Number(t.price)};
+const priceOf=l=>tariffFor(lessonSize(l));
+/* у проведённых уроков без цены (старые данные, демо) — проставить, как snapPrices у руководителя */
+function snapPrices(){db.lessons.forEach(l=>{if(!l.conductedAt)return;if(l.price==null)l.price=priceOf(l);if(!l.studentIds)l.studentIds=l.attendance?Object.keys(l.attendance):studentsOfLesson(db,l).map(u=>u.id)})}
+const careId=()=>db.users.find(u=>u.role==='care'&&!u.archivedAt)?.id||'c1';
+
+/* замена: заменяющий учитель пишет ученикам/группе урока со дня до урока по день после */
+const subLessons=tid=>db.lessons.filter(l=>l.teacherId===tid&&l.origTeacherId&&l.origTeacherId!==tid&&!l.cancelledAt&&l.date>=ymd(addDays(new Date(),-1))&&l.date<=ymd(addDays(new Date(),1)));
+const subGroups=tid=>[...new Set(subLessons(tid).filter(l=>l.groupId).map(l=>l.groupId))].map(G).filter(Boolean);
+const subStudents=tid=>{const ids=new Set();subLessons(tid).forEach(l=>studentsOfLesson(db,l).forEach(s=>ids.add(s.id)));return[...ids].map(U)};
+/* чат: учитель — со своими учениками, с руководителем; групповой чат — учитель и ученики группы */
+function canChat(a,b){const A=U(a),B=U(b);if(!A||!B||a===b||A.archivedAt||B.archivedAt)return false;
+  if(A.role==='care'||B.role==='care'){const o=A.role==='care'?B:A;return o.role==='teacher'||o.role==='director'}
+  if(A.role==='director'||B.role==='director')return true;
+  const t=A.role==='teacher'?A:B.role==='teacher'?B:null,s=A.role==='student'?A:B.role==='student'?B:null;
+  return !!(t&&s&&(s.teacherId===t.id||subStudents(t.id).includes(s)))}
+function canGroupChat(u,gid){const x=U(u),g=G(gid);if(!x||!g||x.archivedAt)return false;
+  return x.role==='director'||(x.role==='teacher'&&(g.teacherId===x.id||subGroups(x.id).includes(g)))||(x.role==='student'&&x.groupId===gid)}
+const unreadP=(to,from)=>db.messages.filter(m=>!m.groupId&&m.to===to&&!m.readAt&&(!from||m.from===from)&&U(m.from)).length;
+const unreadG=(me,gid)=>db.messages.filter(m=>m.groupId===gid&&m.from!==me&&!(m.readBy||[]).includes(me)).length;
+const unreadAll=()=>unreadP(ME)+[...new Set([...myGroups(),...subGroups(ME)])].reduce((a,g)=>a+unreadG(ME,g.id),0);
+const newRemarks=()=>db.checks.filter(r=>r.teacherId===ME&&!r.teacherReadAt).length;
+
+/* уроки на даты из утверждённых слотов; перенесённый урок помнит исходную дату (origDate) */
+function ensureLessons(d,from=ymd(new Date())){
+  const mon=monday(new Date());
+  d.slots.filter(s=>s.status==='approved').forEach(s=>{
+    for(let w=-1;w<=3;w++){const date=ymd(addDays(mon,w*7+s.day));
+      if(date>=from&&!d.lessons.some(l=>l.slotId===s.id&&(l.origDate||l.date)===date))
+        d.lessons.push({id:uid(),slotId:s.id,teacherId:s.teacherId,groupId:s.groupId,studentId:s.studentId,date,time:s.time,dur:s.dur,conductedAt:null,notConductedAt:null,videoUrl:null,videoAt:null})}});
+}
+const started=l=>l.date<today()||l.date===today()&&nowMin()>=toMin(l.time);
+const dropFuture=slotId=>{db.lessons=db.lessons.filter(l=>!(l.slotId===slotId&&!l.conductedAt&&!l.notConductedAt&&!started(l)))};
+const pendingReq=lid=>db.changeRequests.find(r=>r.lessonId===lid&&r.status==='pending');
+function lessonState(l){
+  if(l.cancelledAt)return'<span class="mut">отменён</span>';
+  if(l.conductedAt)return`<span class="ok">✔ проведён</span>`;
+  if(l.notConductedAt)return`<b class="bad">✘ не состоялся</b>`;
+  const r=pendingReq(l.id),rq=r?` <span class="mut">(заявка на ${r.kind==='cancel'?'отмену':'перенос'})</span>`:'';
+  const t=today();
+  if(l.date<t)return'<b class="bad">не подтверждён</b>'+rq;
+  if(l.date>t)return'<span class="mut">запланирован</span>'+rq;
+  const n=nowMin(),s=toMin(l.time),e=s+Number(l.dur);
+  return(n<s?'<span class="mut">скоро</span>':n<e?'<b>идёт</b>':'<b class="bad">не подтверждён</b>')+rq;
+}
+const slotSids=x=>x.studentId?[x.studentId]:db.users.filter(u=>u.role==='student'&&!u.archivedAt&&u.groupId===x.groupId).map(u=>u.id);
+const overlap=(a,b)=>a.day===b.day&&toMin(a.time)<toMin(b.time)+b.dur&&toMin(b.time)<toMin(a.time)+a.dur;
+function slotClash(s,ignoreId){const mine=slotSids(s);
+  return db.slots.find(x=>x.id!==ignoreId&&x.status!=='rejected'&&overlap(s,x)&&(x.teacherId===s.teacherId||(s.groupId&&x.groupId===s.groupId)||slotSids(x).some(id=>mine.includes(id))))}
+/* пересечение конкретного урока на дату (для переноса) */
+function lessonClash(l,date,time){const a={day:0,time,dur:Number(l.dur)},mine=lessonStudents(l).map(u=>u.id);
+  return db.lessons.find(x=>x.id!==l.id&&!x.cancelledAt&&x.date===date&&overlap(a,{day:0,time:x.time,dur:Number(x.dur)})&&(x.teacherId===l.teacherId||lessonStudents(x).some(u=>mine.includes(u.id))))}
+
+/* ---------- экраны ---------- */
+const VIEWS={home:'Главная',schedule:'Расписание',students:'Ученики и группы',chat:'Чат',salary:'Зарплата',remarks:'Отдел заботы',profile:'Профиль',sim:'Симуляция: другие роли'};
+let back=[],restoring=false;
+const snap=()=>({h:view(),s:JSON.stringify(st)});
+function go(h,mut){back.push(snap());mut();if(view()!==h){restoring=true;location.hash=h}render()}
+function goBack(){const x=back.pop();if(!x){st.detail=null;render();return}Object.assign(st,JSON.parse(x.s));if(view()!==x.h){restoring=true;location.hash=x.h}render()}
+const backBtn=fallback=>`<p><a href="#" data-act="back">← ${back.length?'Назад':fallback}</a></p>`;
+const ym=d=>d.getFullYear()+'-'+pad(d.getMonth()+1);
+let st={detail:null,lesson:null,day:'',chatTab:'students',chatWith:null,month:ym(new Date()),simS:'',simRole:'director'};
+const view=()=>{const h=location.hash.slice(1);return VIEWS[h]?h:'home'};
+const tabs=(key,list)=>`<div class="tabs">${list.map(([v,t])=>`<button class="tab ${st[key]===v?'on':''}" data-act="tab" data-id="${key}:${v}">${t}</button>`).join('')}</div>`;
+
+const startBtn=l=>{const k=lessonLink(l);return okLink(k)?`<a class="btn pri" href="${esc(k)}" target="_blank" rel="noopener" data-act="startLesson" data-id="${l.id}">▶ Начать урок</a>`:'<button class="pri" disabled title="Нет ссылки на урок">▶ Начать урок</button>'};
+function lessonCard(l){
+  const link=lessonLink(l),n=lessonStudents(l).length,isToday=l.date===today(),off=l.cancelledAt||l.conductedAt||l.notConductedAt;
+  return`<div class="card ${l.cancelledAt?'off':''}"><div class="row"><b style="font-size:18px">${esc(l.time)}</b><span class="mut">${l.dur} мин</span><span class="grow">${esc(who(l))}${l.groupId?` <span class="mut">(${n} уч.)</span>`:''}</span>${lessonState(l)}</div>
+  ${l.cancelledAt?'':`<div class="row" style="margin-top:6px">${isToday&&!off?`${startBtn(l)}<button data-act="sendLink" data-id="${l.id}" ${okLink(link)?'':'disabled'}>Отправить ссылку в чат</button>`:''}<button data-act="openLesson" data-id="${l.id}">${l.conductedAt?'Журнал урока':'Открыть урок'} →</button>${l.topic?`<span class="mut">Тема: ${esc(l.topic)}</span>`:''}</div>`}</div>`}
+
+function vHome(){
+  const t=today(),day=st.day||t,isT=day===t,list=sortL(myLessons().filter(l=>l.date===day)),me=meU();
+  const unconfirmed=sortL(myLessons().filter(l=>!l.cancelledAt&&!l.conductedAt&&!l.notConductedAt&&(l.date<t||l.date===t&&nowMin()>=toMin(l.time)+Number(l.dur))));
+  const next=sortL(myLessons().filter(l=>!l.cancelledAt&&!l.conductedAt&&!l.notConductedAt&&(l.date>t||l.date===t&&toMin(l.time)+Number(l.dur)>nowMin())))[0];
+  const rm=newRemarks(),un=unreadAll();
+  return`<h1>Ассаляму алейкум, ${esc(me.name)}</h1>
+  ${okLink(me.zoomLink)?'':`<p class="bad">Нет постоянной ссылки на урок. <a href="#profile">Добавить в профиле</a></p>`}
+  <div class="tiles"><div class="tile link" ${next?`data-act="openLesson" data-id="${next.id}"`:''}>Следующий урок<div style="font-size:16px">${next?`${next.date===t?'сегодня':ruDate(next.date)} ${esc(next.time)}`:'—'}</div><span class="mut">${next?esc(who(next)):''}</span></div>
+  <div class="tile link" data-act="goTile" data-id="students">Учеников<div>${myStudents().length}</div><span class="mut">групп: ${myGroups().length}</span></div>
+  <div class="tile link" data-act="goTile" data-id="chat">Новые сообщения<div>${un}</div></div>
+  <div class="tile link" data-act="goTile" data-id="remarks">Проверки отдела заботы<div class="${rm?'bad':''}">${rm}</div><span class="mut">непрочитанные</span></div></div>
+  ${unconfirmed.length?`<h2 class="bad">Не подтверждены (${unconfirmed.length})</h2><p class="mut">Отметьте посещаемость, тему и подтвердите проведение.</p>${unconfirmed.map(l=>`<div class="row card"><span class="grow">${ruDate(l.date)} ${esc(l.time)} · ${esc(who(l))}</span><button class="pri" data-act="openLesson" data-id="${l.id}">Подтвердить →</button></div>`).join('')}`:''}
+  <div class="row"><h2 class="grow">${isT?'Сегодняшние занятия':'Занятия '+ruDate(day)}</h2>
+  <button data-act="dayShift" data-id="-1" aria-label="Предыдущий день">←</button><input type="date" id="day" value="${day}"><button data-act="dayShift" data-id="1" aria-label="Следующий день">→</button>${isT?'':'<button class="pri" data-act="dayShift" data-id="0">Сегодня</button>'}</div>
+  ${list.map(lessonCard).join('')||'<p class="mut">Уроков нет.</p>'}`;
+}
+
+function vLesson(l){
+  const S=lessonStudents(l),a=l.attendance||{},can=started(l),done=!!l.conductedAt,link=lessonLink(l),r=pendingReq(l.id);
+  const reqs=db.changeRequests.filter(x=>x.lessonId===l.id);
+  const recOpen=l.videoAt?Math.max(0,Math.round((new Date(l.videoAt).getTime()+RECORD_HOURS*3600e3-Date.now())/3600e3)):null;
+  return`${backBtn('Главная')}<h1>Урок ${ruDate(l.date)} ${esc(l.time)} · ${esc(who(l))}</h1>
+  <p>${lessonState(l)} · ${l.dur} мин${l.origDate?` · <span class="mut">перенесён с ${ruDate(l.origDate)}</span>`:''}</p>
+  ${l.cancelledAt?'<p class="mut">Урок отменён по заявке.</p>':`
+  <h2>Ссылка на урок</h2>
+  <p>${okLink(link)?`<a href="${esc(link)}" target="_blank" rel="noopener">${esc(link)}</a> <span class="mut">${l.link?'(своя для этого урока)':'(постоянная)'}</span>`:'<span class="bad">нет ссылки</span>'}</p>
+  <div class="row">${!done&&!l.notConductedAt&&l.date===today()?startBtn(l):''}<button data-act="sendLink" data-id="${l.id}" ${okLink(link)&&!done?'':'disabled'}>Отправить ссылку в чат</button><button data-act="lessonLink" data-id="${l.id}">Другая ссылка для этого урока</button>${l.link?`<button data-act="lessonLinkReset" data-id="${l.id}">Вернуть постоянную</button>`:''}</div>
+  ${l.startedAt?`<p class="mut">Урок начат в ${hm(l.startedAt)}</p>`:''}
+  <h2>Журнал урока</h2>
+  ${!can?'<p class="mut">Посещаемость и подтверждение откроются, когда урок начнётся.</p>':''}
+  <form id="lessonForm" class="lf" data-id="${l.id}">
+  <div class="scroll"><table><thead><tr><th>Ученик</th><th>Был</th><th>Не был</th></tr></thead><tbody>${S.map(s=>`<tr><td>${esc(s.name)}${s.archivedAt?' <span class="mut">(архив)</span>':''}</td><td><input type="radio" name="att_${s.id}" value="present" ${a[s.id]==='present'?'checked':''} ${can?'':'disabled'} aria-label="${esc(s.name)} был"></td><td><input type="radio" name="att_${s.id}" value="absent" ${a[s.id]==='absent'?'checked':''} ${can?'':'disabled'} aria-label="${esc(s.name)} не был"></td></tr>`).join('')||'<tr><td colspan="3" class="mut">В уроке нет учеников</td></tr>'}</tbody></table></div>
+  <label>Пройденная тема *<input type="text" name="topic" value="${esc(l.topic||'')}" maxlength="200"></label>
+  <label>Домашнее задание<textarea name="homework" rows="3" maxlength="2000">${esc(l.homework||'')}</textarea></label>
+  <h3>Видео объяснения новой темы</h3>
+  ${l.videoFileId?`<div class="card"><video id="lessonVideo" data-id="${esc(l.videoFileId)}" controls preload="metadata" style="width:100%;max-height:360px;background:#000"></video><div class="row" style="margin-top:6px"><span class="grow mut">${esc(l.videoName||'видео')} · ${kb(l.videoSize||0)}</span><button type="button" data-act="videoReplace" data-id="${l.id}">Заменить</button><button type="button" class="del" data-act="videoDelete" data-id="${l.id}">Удалить видео</button></div></div>`
+  :can?`<div class="row"><button type="button" class="pri" data-act="videoPick" data-id="${l.id}">⬆ Загрузить видео с устройства</button><span class="mut">до 500 МБ</span></div>`:'<p class="mut">Видео можно загрузить после начала урока.</p>'}
+  <p class="bad" id="videoErr"></p>
+  <label>или ссылка на видео (YouTube, Google Диск и т.п.)<input type="url" name="videoUrl" value="${esc(l.videoUrl||'')}" placeholder="https://…"></label>
+  ${l.videoAt?`<p class="mut">Видео добавлено ${dt(l.videoAt)}. Ученики этого урока видят её ${RECORD_HOURS} часа${recOpen?`, осталось ≈${recOpen} ч`:', срок истёк'}.</p>`:`<p class="mut">Видео увидят все ученики этого урока в течение ${RECORD_HOURS} часов после загрузки.</p>`}
+  <p class="bad" id="lfErr"></p>
+  <div class="row"><button name="act" value="save">Сохранить</button>${done?`<span class="ok">Проведение подтверждено ${dt(l.conductedAt)}</span>`:l.notConductedAt?'':`<button class="pri" name="act" value="confirm" ${can?'':'disabled'}>✔ Подтвердить проведение</button>`}
+  ${!done&&!l.notConductedAt&&can?`<button type="button" class="del" data-act="notHeld" data-id="${l.id}">Урок не состоялся</button>`:''}</div>
+  ${l.notConductedAt?`<p class="bad">Отмечено «не состоялся» ${dt(l.notConductedAt)}${l.notConductedReason?': '+esc(l.notConductedReason):''}</p>`:''}
+  </form>
+  <h2>Перенос или отмена</h2>
+  ${can||done?'<p class="mut">Урок уже начался, перенести или отменить нельзя.</p>':r?`<p>Заявка на ${r.kind==='cancel'?'отмену':'перенос на '+ruDate(r.newDate)+' '+esc(r.newTime)} ждёт решения руководителя.</p>`:`<div class="row"><button data-act="reqMove" data-id="${l.id}">Попросить перенести</button><button class="del" data-act="reqCancel" data-id="${l.id}">Попросить отменить</button></div>`}
+  ${reqs.length?`<div class="scroll"><table><thead><tr><th>Подана</th><th>Что</th><th>Причина</th><th>Решение</th></tr></thead><tbody>${reqs.map(reqRow).join('')}</tbody></table></div>`:''}`}`;
+}
+const reqWhat=r=>r.kind==='cancel'?'Отмена':r.kind==='move'?`Перенос на ${ruDate(r.newDate)} ${esc(r.newTime)}`:'Снять из расписания';
+const reqStatus=r=>r.status==='pending'?'<span class="mut">ждёт</span>':r.status==='approved'?'<span class="ok">одобрено</span>':`<span class="bad">отклонено</span>${r.reviewComment?': '+esc(r.reviewComment):''}`;
+const reqRow=r=>`<tr><td>${dt(r.createdAt)}</td><td>${reqWhat(r)}</td><td>${esc(r.reason)}</td><td>${reqStatus(r)}</td></tr>`;
+
+/* Решено 09.12: расписание составляет руководитель, учитель его только видит; по отдельному уроку — заявка на перенос/отмену */
+function vSchedule(){
+  const ap=db.slots.filter(s=>s.teacherId===ME&&s.status==='approved').sort((a,b)=>a.day-b.day||a.time.localeCompare(b.time));
+  const t=today(),up=sortL(myLessons().filter(l=>l.date>=t&&l.date<=ymd(addDays(new Date(),14))));
+  const myReq=db.changeRequests.filter(r=>r.teacherId===ME).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).slice(0,20);
+  return`${back.length?backBtn(''):''}<h1>Расписание</h1><p class="mut">Расписание составляет руководитель. Если урок нужно перенести или отменить (например, болезнь), откройте урок и подайте заявку.</p>
+  <h2>Недельное расписание</h2>
+  ${ap.length?`<div class="scroll"><table><thead><tr><th>День</th><th>Время</th><th>С кем</th></tr></thead><tbody>${ap.map(s=>`<tr><td>${DAYS_FULL[s.day]}</td><td>${esc(s.time)} <span class="mut">${s.dur} мин</span></td><td>${esc(who(s))}</td></tr>`).join('')}</tbody></table></div>`:'<p class="mut">Руководитель ещё не составил расписание.</p>'}
+  <h2>Ближайшие уроки (2 недели)</h2>
+  ${up.length?`<div class="scroll"><table><thead><tr><th>Дата</th><th>Время</th><th>С кем</th><th>Статус</th><th></th></tr></thead><tbody>${up.map(l=>`<tr><td>${ruDate(l.date)}</td><td>${esc(l.time)}</td><td>${esc(who(l))}</td><td>${lessonState(l)}</td><td><button data-act="openLesson" data-id="${l.id}">Открыть</button></td></tr>`).join('')}</tbody></table></div>`:'<p class="mut">Уроков нет.</p>'}
+  ${myReq.length?`<h2>Мои заявки на перенос и отмену</h2><div class="scroll"><table><thead><tr><th>Подана</th><th>Урок</th><th>Что</th><th>Причина</th><th>Решение</th></tr></thead><tbody>${myReq.map(r=>{const l=L(r.lessonId);return`<tr><td>${dt(r.createdAt)}</td><td>${l?ruDate(r.oldDate||l.date)+' '+esc(r.oldTime||l.time)+' · '+esc(who(l)):'—'}</td><td>${reqWhat(r)}</td><td>${esc(r.reason)}</td><td>${reqStatus(r)}</td></tr>`}).join('')}</tbody></table></div>`:''}`;
+}
+
+const attOf=sid=>{const Ls=myLessons().filter(l=>l.conductedAt&&l.attendance&&l.attendance[sid]);return{all:Ls.length,present:Ls.filter(l=>l.attendance[sid]==='present').length}};
+function vStudents(){
+  if(st.detail)return studentCard(U(st.detail));
+  const gs=myGroups(),ind=myStudents().filter(s=>!s.groupId);
+  const sRow=s=>{const a=attOf(s.id);return`<tr><td><a href="#" data-act="detail" data-id="${s.id}">${esc(s.name)}</a></td><td>${a.all?`${a.present} из ${a.all}`:'<span class="mut">—</span>'}</td><td>${db.notes.filter(n=>n.studentId===s.id&&n.teacherId===ME).length}</td><td class="row"><button data-act="chatWith" data-id="p:${s.id}">Написать</button><button data-act="addNote" data-id="${s.id}">Заметка</button></td></tr>`};
+  const head='<thead><tr><th>Ученик</th><th>Был на уроках</th><th>Заметок</th><th></th></tr></thead>';
+  return`${back.length?backBtn(''):''}<h1>Мои ученики и группы</h1><p class="mut">Учеников и группы создаёт руководитель. Контакты и оплаты учеников скрыты.</p>
+  ${gs.map(g=>{const S=myStudents().filter(s=>s.groupId===g.id);return`<div class="card"><div class="row"><h3 class="grow" style="margin:0">Группа ${esc(g.name)} <span class="mut">${S.length}${g.maxStudents?' из '+g.maxStudents:''} уч.</span></h3><button data-act="chatWith" data-id="g:${g.id}">Чат группы</button></div>
+  ${S.length?`<div class="scroll"><table>${head}<tbody>${S.map(sRow).join('')}</tbody></table></div>`:'<p class="mut">В группе пока нет учеников.</p>'}</div>`}).join('')}
+  <div class="card"><h3 style="margin:0">Индивидуальные занятия</h3>${ind.length?`<div class="scroll"><table>${head}<tbody>${ind.map(sRow).join('')}</tbody></table></div>`:'<p class="mut">Нет индивидуальных учеников.</p>'}</div>`;
+}
+function studentCard(s){
+  if(!s||s.teacherId!==ME)return backBtn('Ученики')+'<p class="mut">Ученик не найден.</p>';
+  const Ls=sortL(myLessons().filter(l=>l.conductedAt&&l.attendance&&l.attendance[s.id])).reverse(),a=attOf(s.id),N=db.notes.filter(n=>n.studentId===s.id&&n.teacherId===ME).sort((x,y)=>y.at.localeCompare(x.at));
+  return`${backBtn('Ученики')}<div class="row"><h1 class="grow">${esc(s.name)}</h1><button data-act="chatWith" data-id="p:${s.id}">Написать</button><button data-act="addNote" data-id="${s.id}">+ Заметка</button></div>
+  <p>${s.groupId?'Группа '+esc(G(s.groupId)?.name):'Индивидуальные занятия'} · был на ${a.present} из ${a.all} проведённых уроков</p>
+  <h2>Заметки об ученике</h2><p class="mut">Видите вы и руководитель.</p>
+  ${N.map(n=>`<div class="card"><span class="mut">${dt(n.at)}</span><br>${esc(n.text)}</div>`).join('')||'<p class="mut">Заметок нет.</p>'}
+  <h2>Посещаемость</h2>
+  ${Ls.length?`<div class="scroll"><table><thead><tr><th>Дата</th><th>Время</th><th>Тема</th><th>Посещение</th></tr></thead><tbody>${Ls.map(l=>`<tr><td>${ruDate(l.date)}</td><td>${esc(l.time)}</td><td>${esc(l.topic||'—')}</td><td>${l.attendance[s.id]==='present'?'<span class="ok">был</span>':'<span class="bad">не был</span>'}</td></tr>`).join('')}</tbody></table></div>`:'<p class="mut">Проведённых уроков пока нет.</p>'}`;
+}
+
+function msgHtml(m,showName){
+  const me=m.from===ME,u=U(m.from),name=showName&&!me?`<b>${esc(u?.role==='director'?'Руководитель':u?.name||'?')}</b><br>`:'';
+  let body;
+  if(m.kind==='voice')body=`🎤 Голосовое${m.dur?' '+m.dur+' с':''}<br><audio controls preload="none" src="${esc(m.data)}"></audio>`;
+  else if(m.kind==='file')body=/^data:image\//.test(m.data||'')?`<img src="${esc(m.data)}" alt="${esc(m.fileName)}"><a href="${esc(m.data)}" download="${esc(m.fileName)}">${esc(m.fileName)}</a>`:`📎 <a href="${esc(m.data)}" download="${esc(m.fileName)}">${esc(m.fileName)}</a> <span>${kb(m.size||0)}</span>`;
+  else if(m.kind==='link'){const l=L(m.lessonId);body=`🔗 Ссылка на урок${l?' '+ruDate(l.date)+' '+esc(l.time):''}:<br>${okLink(m.text)?`<a href="${esc(m.text)}" target="_blank" rel="noopener">${esc(m.text)}</a>`:esc(m.text)}`}
+  else body=esc(m.text);
+  const status=me&&!m.groupId?(m.readAt?' · прочитано':' · доставлено'):'';
+  return`<div class="m ${me?'me':''}">${name}${body}<small>${dt(m.at)}${status}</small></div>`;
+}
+function vChat(){
+  const tab=st.chatTab;let C=[];
+  if(tab==='students')C=[...myStudents(),...subStudents(ME).filter(u=>u.teacherId!==ME)].map(u=>({k:'p:'+u.id,name:u.name,sub:u.groupId?'группа '+G(u.groupId)?.name:'индивид.',n:unreadP(ME,u.id)}));
+  if(tab==='groups')C=[...myGroups(),...subGroups(ME).filter(g=>g.teacherId!==ME)].map(g=>({k:'g:'+g.id,name:'Группа '+g.name+(g.teacherId!==ME?' (замена)':''),sub:db.users.filter(s=>s.role==='student'&&!s.archivedAt&&s.groupId===g.id).length+' уч.',n:unreadG(ME,g.id)}));
+  if(tab==='director')C=db.users.filter(u=>u.role==='director'&&canChat(ME,u.id)).map(u=>({k:'p:'+u.id,name:'Руководитель',sub:'',n:unreadP(ME,u.id)}));
+  if(tab==='care')C=db.users.filter(u=>u.role==='care'&&canChat(ME,u.id)).map(u=>({k:'p:'+u.id,name:u.name,sub:'отдел заботы',n:unreadP(ME,u.id)}));
+  const w=C.some(c=>c.k===st.chatWith)?st.chatWith:null;let M=[],title='';
+  if(w){const[k,id]=w.split(':');
+    if(k==='p'){M=db.messages.filter(m=>!m.groupId&&(m.from===ME&&m.to===id||m.from===id&&m.to===ME));let ch=false;M.forEach(m=>{if(m.to===ME&&!m.readAt){m.readAt=nowIso();ch=true}});if(ch)save();title=U(id)?.role==='director'?'Руководитель':U(id)?.name}
+    else{M=db.messages.filter(m=>m.groupId===id);let ch=false;M.forEach(m=>{if(m.from!==ME&&!(m.readBy||[]).includes(ME)){(m.readBy=m.readBy||[]).push(ME);ch=true}});if(ch)save();title='Группа '+G(id)?.name}}
+  const byRole=role=>db.messages.filter(m=>!m.groupId&&m.to===ME&&!m.readAt&&U(m.from)?.role===role).length;
+  const cnt=k=>k==='students'?byRole('student'):k==='groups'?myGroups().reduce((a,g)=>a+unreadG(ME,g.id),0):k==='care'?byRole('care'):byRole('director');
+  return`${back.length?backBtn(''):''}<h1>Чат</h1>${tabs('chatTab',[['students','Ученики'+(cnt('students')?` (${cnt('students')})`:'')],['groups','Группы'+(cnt('groups')?` (${cnt('groups')})`:'')],['director','Руководитель'+(cnt('director')?` (${cnt('director')})`:'')],['care','Отдел заботы'+(cnt('care')?` (${cnt('care')})`:'')]])}
+  <div class="chat"><div class="contacts">${C.map(c=>`<div data-act="chatWith" data-id="${c.k}" class="${c.k===w?'on':''}">${esc(c.name)}${c.n?`<span class="badge">${c.n}</span>`:''}<br><span class="mut">${esc(c.sub)}</span></div>`).join('')||'<p class="mut" style="padding:10px">Никого нет.</p>'}</div>
+  <div class="msgs">${w?`<div style="padding:8px 10px;border-bottom:1px solid var(--line)"><b>${esc(title)}</b></div>
+  <div class="list" id="mlist">${M.map(m=>msgHtml(m,w.startsWith('g:'))).join('')||'<p class="mut">Сообщений пока нет.</p>'}</div>
+  <form id="sendForm"><input id="msgIn" placeholder="Сообщение…" autocomplete="off" maxlength="4000"><button type="button" data-act="pickFile" title="Файл до 300 КБ">📎 Файл</button><button type="button" data-act="voice" class="${rec?'rec':''}">${rec?'■ Стоп '+recSec+' с':'🎤 Голосовое'}</button><button class="pri">Отправить</button></form>`:'<p class="mut" style="padding:10px">Выберите, кому писать.</p>'}</div></div>
+  <p class="mut">Голосовое до ${MAX_VOICE_SEC} секунд, файл до 300 КБ (ограничение прототипа: всё хранится в памяти устройства).</p>`;
+}
+
+function vSalary(){
+  const me=meU(),m=st.month,C=myLessons().filter(l=>l.conductedAt),Cm=C.filter(l=>l.date.slice(0,7)===m);
+  const P=db.payments.filter(p=>p.kind==='to_teacher'&&p.userId===ME),Pm=P.filter(p=>(p.date||'').slice(0,7)===m);
+  const acc=list=>list.reduce((a,l)=>a+Number(l.rate??rateOf(me)),0),paid=list=>list.reduce((a,p)=>a+Number(p.amount),0);
+  const rest=acc(C)-paid(P);
+  return`${back.length?backBtn(''):''}<h1>Зарплата</h1><p class="mut">Начисление: ставка × подтверждённые уроки. Ставку меняет руководитель. Видите только свою зарплату.</p>
+  <div class="tiles"><div class="tile">Текущая ставка за урок<div>${money(rateOf(me))}</div></div><div class="tile">Всего начислено<div>${money(acc(C))}</div></div><div class="tile">Всего выплачено<div>${money(paid(P))}</div></div><div class="tile">Остаток к выплате<div class="${rest>0?'bad':'ok'}">${money(rest)}</div></div></div>
+  <div class="row"><h2 class="grow">За месяц</h2><input type="month" id="month" value="${esc(m)}"></div>
+  <div class="tiles"><div class="tile link" data-act="scrollTo" data-id="salLessons">Проведено уроков<div>${Cm.length}</div></div><div class="tile link" data-act="scrollTo" data-id="salLessons">Начислено<div>${money(acc(Cm))}</div></div><div class="tile link" data-act="scrollTo" data-id="salPays">Выплачено<div>${money(paid(Pm))}</div></div></div>
+  <h3 id="salLessons">Уроки</h3>${Cm.length?`<div class="scroll"><table><thead><tr><th>Дата</th><th>Время</th><th>С кем</th><th>Тема</th><th>Ставка</th></tr></thead><tbody>${sortL(Cm).map(l=>`<tr><td>${ruDate(l.date)}</td><td>${esc(l.time)}</td><td>${esc(who(l))}</td><td>${esc(l.topic||'—')}</td><td>${money(l.rate??rateOf(me))}</td></tr>`).join('')}</tbody></table></div>`:'<p class="mut">Нет проведённых уроков.</p>'}
+  <h3 id="salPays">Выплаты</h3>${Pm.length?`<div class="scroll"><table><thead><tr><th>Дата</th><th>Сумма</th><th>Комментарий</th></tr></thead><tbody>${Pm.map(p=>`<tr><td>${esc(p.date)}</td><td>${money(p.amount)}</td><td>${esc(p.comment)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="mut">Выплат за месяц нет.</p>'}`;
+}
+
+const score=n=>n==null?'<span class="mut">—</span>':`<b>${n}</b>/5`;
+function vRemarks(){
+  const R=db.checks.filter(r=>r.teacherId===ME).sort((a,b)=>b.at.localeCompare(a.at));
+  return`${back.length?backBtn(''):''}<h1>Отдел заботы</h1><p class="mut">Отдел заботы может подключаться к любому текущему уроку без предупреждения. Здесь их проверки ваших уроков: оценки, замечания и рекомендации. Их отчёты руководителю вы не видите. Написать отделу заботы можно в чате.</p>
+  ${R.map(r=>{const l=L(r.lessonId),c=U(r.careId);return`<div class="card"><div class="row"><b class="grow">Проверка урока ${l?ruDate(l.date)+' '+esc(l.time)+' · '+esc(who(l)):''}</b><span class="mut">${esc(c?.name||'Отдел заботы')} · ${dt(r.at)}</span>${r.teacherReadAt?'<span class="mut">прочитано</span>':`<button data-act="readRemark" data-id="${r.id}">Прочитано</button>`}</div>
+  <div class="mut" style="margin-top:4px">Чтение Корана ${score(r.quran)} · Таджвид ${score(r.tajweed)} · Дисциплина ${score(r.discipline)} · Отношение к ученикам ${score(r.attitude)}</div>
+  ${r.remarks?`<p style="margin:6px 0 0"><b class="bad">Замечания:</b> ${esc(r.remarks)}</p>`:''}${r.recs?`<p style="margin:6px 0 0"><b>Рекомендации:</b> ${esc(r.recs)}</p>`:''}</div>`}).join('')||'<p class="mut">Проверок пока нет.</p>'}`;
+}
+
+function vProfile(){const u=meU();
+  return`<h1>Профиль</h1><p>${esc(u.name)} · ${esc(u.subject||'')}</p><p>Логин: <b>${esc(u.login)}</b> <span class="mut">Логин и пароль выдаёт руководитель.</span></p>
+  <h2>Постоянная ссылка на урок</h2><p>${okLink(u.zoomLink)?`<a href="${esc(u.zoomLink)}" target="_blank" rel="noopener">${esc(u.zoomLink)}</a>`:'<span class="bad">не задана</span>'}</p>
+  <button class="pri" data-act="editZoom">${u.zoomLink?'Изменить ссылку':'Добавить ссылку'}</button><p class="mut">Подставляется в каждый урок. Для отдельного урока можно указать другую ссылку в самом уроке.</p>`}
+
+function vSim(){
+  const pendS=db.slots.filter(s=>s.teacherId===ME&&s.status==='pending'),pendR=db.changeRequests.filter(r=>r.teacherId===ME&&r.status==='pending');
+  const S=myStudents(),sid=S.some(s=>s.id===st.simS)?st.simS:S[0]?.id,s=U(sid);
+  const curL=sortL(myLessons().filter(l=>l.date===today()&&!l.cancelledAt));
+  return`<h1>Симуляция других ролей</h1><p class="mut">Только для проверки механик: действия руководителя, ученика и отдела заботы, которые видит учитель.</p>
+  <div class="sim"><h3 style="margin-top:0">Руководитель</h3>
+  ${pendR.map(r=>{const l=L(r.lessonId),sl=db.slots.find(x=>x.id===r.slotId);return`<div class="row card"><span class="grow">${reqWhat(r)}: ${l?ruDate(l.date)+' '+esc(l.time)+' · '+esc(who(l)):sl?DAYS_FULL[sl.day]+' '+esc(sl.time)+' · '+esc(who(sl)):''} <span class="mut">(${esc(r.reason)})</span></span><button class="pri" data-act="simApproveReq" data-id="${r.id}">Одобрить</button><button class="del" data-act="simRejectReq" data-id="${r.id}">Отклонить</button></div>`}).join('')}
+  ${pendR.length?'':'<p class="mut">Заявок на перенос и отмену нет.</p>'}
+  <div class="row"><button data-act="simSlot">Добавить урок в расписание учителя</button><button data-act="simPay">Выплатить зарплату</button><button data-act="simRate">Изменить ставку</button><button data-act="simMsg" data-id="${DIRECTOR}">Написать учителю</button></div></div>
+  <div class="sim"><div class="row"><h3 class="grow" style="margin:0">Ученик</h3><select id="simS">${S.map(x=>`<option value="${x.id}" ${x.id===sid?'selected':''}>${esc(x.name)}</option>`).join('')}</select></div>
+  ${s?`<div class="row" style="margin-top:8px"><button data-act="simMsg" data-id="${s.id}">Написать учителю</button>${s.groupId?`<button data-act="simGroupMsg" data-id="${s.id}">Написать в чат группы</button>`:''}</div>`:'<p class="mut">Учеников нет.</p>'}</div>
+  <div class="sim"><h3 style="margin-top:0">Отдел заботы</h3>
+  ${curL.length?`<p class="mut">Подключиться к уроку сегодня (без разрешения учителя):</p><div class="row">${curL.map(l=>`<button data-act="simCareJoin" data-id="${l.id}">${esc(l.time)} ${esc(who(l))}</button>`).join('')}</div>`:''}
+  <div class="row" style="margin-top:8px"><button data-act="simRemark">Проверка урока: оценки, замечания, рекомендации</button><button data-act="simCareMsg">Написать учителю</button></div></div>`;
+}
+
+function vLogin(){
+  const T=db.users.filter(u=>u.role==='teacher'&&!u.archivedAt&&u.login);/* заблокированные тоже показываются: вход для них закрыт */
+  return`<div style="max-width:360px;margin:60px auto;padding:0 16px"><h1>Кабинет учителя</h1><form id="loginForm"><label>Логин<br><input id="lgLogin" autocomplete="username" style="width:100%"></label><br><br><label>Пароль<br><input id="lgPass" type="password" autocomplete="current-password" style="width:100%"></label><p class="bad" id="lgErr"></p><button class="pri" style="width:100%">Войти</button></form>
+  <p class="mut">Регистрации нет: логин и пароль выдаёт руководитель.</p>
+  <div class="sim"><b>Демо-входы (только прототип):</b>${T.map(u=>`<div class="row"><span class="grow">${esc(u.name)}: ${esc(u.login)} / ${esc(u.password)}${u.blockedAt?' <span class="bad">(заблокирован)</span>':''}</span><button type="button" data-act="demoLogin" data-id="${u.id}">Войти</button></div>`).join('')||'<p class="mut">Нет учителей с логином.</p>'}
+  <p><a href="#" id="reset" class="mut">Сбросить демо-данные</a></p></div></div>`;
+}
+
+function render(){
+  const me=meU();
+  if(!me||me.role!=='teacher'||me.archivedAt||me.blockedAt){ME=null;document.body.className='login';document.getElementById('nav').innerHTML='';document.getElementById('app').innerHTML=vLogin();return}
+  document.body.className='';
+  const v=view(),n=unreadAll(),r=newRemarks(),uc=myLessons().filter(l=>!l.cancelledAt&&!l.conductedAt&&!l.notConductedAt&&(l.date<today()||l.date===today()&&nowMin()>=toMin(l.time)+Number(l.dur))).length;
+  const badge={chat:n,remarks:r,home:uc};
+  document.getElementById('nav').innerHTML=`<b>Учитель<br><span class="mut">${esc(me.name)}</span></b>`+Object.entries(VIEWS).map(([k,t])=>`<a href="#${k}" class="${k===v?'on':''}">${t}${badge[k]?`<span class="badge">${badge[k]}</span>`:''}</a>`).join('')+'<a href="#" data-act="logout">Выйти</a><a href="#" id="reset" class="mut">Сбросить демо-данные</a>'+(storageOk?'<p class="mut" style="padding:8px">Данные хранятся в памяти этого устройства 1 год.</p>':'<p class="bad" style="padding:8px">Память устройства заполнена или недоступна: последние изменения могут не сохраниться.</p>');
+  let html;
+  if(v==='home'&&st.lesson){const l=L(st.lesson);html=l&&l.teacherId===ME?vLesson(l):backBtn('Главная')+'<p class="mut">Урок не найден.</p>'}
+  else html={home:vHome,schedule:vSchedule,students:vStudents,chat:vChat,salary:vSalary,remarks:vRemarks,profile:vProfile,sim:vSim}[v]();
+  document.getElementById('app').innerHTML=html;
+  const ml=document.getElementById('mlist');if(ml)ml.scrollTop=ml.scrollHeight;
+  attachVideo();
+}
+
+/* ---------- формы ---------- */
+const dlg=document.getElementById('dlg'),form=document.getElementById('dlgForm');let onSave=null;
+function field(f,o){const v=o[f.name]??'',r=f.req?'required':'';
+  if(f.type==='select')return`<select name="${f.name}" ${r}>${f.opts.map(x=>`<option value="${esc(x[0])}" ${String(v)===String(x[0])?'selected':''}>${esc(x[1])}</option>`).join('')}</select>`;
+  if(f.type==='textarea')return`<textarea name="${f.name}" ${r}>${esc(v)}</textarea>`;
+  return`<input name="${f.name}" type="${f.type||'text'}" value="${esc(v)}" ${r}>`}
+function openForm(title,fields,obj,cb){
+  const emptySel=fields.find(f=>f.type==='select'&&f.req&&!f.opts.length);
+  if(emptySel)return msgBox(emptySel.empty||'Нет вариантов для выбора.');
+  form.innerHTML=`<h2 style="margin-top:0">${esc(title)}</h2>${fields.map(f=>`<label>${esc(f.label)}${f.req?' *':''}${field(f,obj)}</label>`).join('')}<p class="bad" id="formErr"></p><div class="row" style="justify-content:flex-end"><button type="button" id="cancelBtn">Отмена</button><button class="pri" value="ok">Сохранить</button></div>`;
+  onSave=cb;dlg.showModal();
+}
+form.addEventListener('submit',e=>{
+  e.preventDefault();if(!onSave)return dlg.close();
+  const d=Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,typeof v==='string'?v.trim().replace(/[ \t]+/g,' '):v]));
+  if([...form.querySelectorAll('[required]')].some(el=>!d[el.name])){document.getElementById('formErr').textContent='Заполните обязательные поля';return}
+  const err=onSave(d);if(err){document.getElementById('formErr').textContent=err;return}
+  onSave=null;dlg.close();save();render();
+});
+form.addEventListener('click',e=>{if(e.target.id==='cancelBtn'){onSave=null;dlg.close()}});
+function msgBox(m){onSave=null;form.innerHTML=`<p>${esc(m)}</p><div class="row" style="justify-content:flex-end"><button type="button" id="cancelBtn">OK</button></div>`;dlg.showModal()}
+function confirmBox(m,cb){onSave=()=>{cb()};form.innerHTML=`<p>${esc(m)}</p><div class="row" style="justify-content:flex-end"><button type="button" id="cancelBtn">Отмена</button><button class="pri" value="ok">Да</button></div>`;dlg.showModal()}
+
+/* сообщение: проверяем права и место в памяти устройства */
+function pushMsg(m){
+  const sub=m.kind==='link'&&L(m.lessonId)?.teacherId===m.from; /* замещающий учитель может отправить ссылку на свой урок */
+  if(!sub&&(m.groupId?!canGroupChat(m.from,m.groupId):!canChat(m.from,m.to)))return'Нельзя писать в этот чат';
+  db.messages.push({id:uid(),at:nowIso(),kind:'text',...m,...(m.groupId?{to:null,readBy:[]}:{readAt:null})});
+  if(!save()){db.messages.pop();save();return'Память устройства заполнена: сообщение не сохранено. Удалите старые файлы или голосовые.'}
+  return'';
+}
+const chatTarget=()=>{const[k,id]=(st.chatWith||'').split(':');return k==='g'?{groupId:id}:{to:id}};
+function sendLinkFor(l){const link=lessonLink(l);if(!okLink(link))return'Нет ссылки на урок';
+  const S=lessonStudents(l);if(!S.length)return'В уроке нет учеников';
+  return pushMsg(l.groupId?{from:ME,groupId:l.groupId,kind:'link',text:link,lessonId:l.id}:{from:ME,to:l.studentId,kind:'link',text:link,lessonId:l.id})}
+
+/* голосовые: MediaRecorder, до 60 секунд */
+let rec=null,recSec=0,recTimer=null,recTarget=null;
+async function toggleVoice(){
+  if(rec){rec.stop();return}
+  if(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==='undefined')return msgBox('Запись голоса недоступна в этом браузере. Можно отправить аудиофайл через «📎 Файл».');
+  let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){return msgBox('Нет доступа к микрофону (в окне просмотра Claude микрофон запрещён; в обычном браузере разрешите его). Можно отправить готовый аудиофайл через «📎 Файл».')}
+  const chunks=[];recTarget=chatTarget();rec=new MediaRecorder(stream);recSec=0;
+  rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);
+  rec.onstop=()=>{clearInterval(recTimer);stream.getTracks().forEach(t=>t.stop());const dur=recSec;rec=null;
+    const blob=new Blob(chunks,{type:chunks[0]?.type||'audio/webm'});
+    if(!dur||!blob.size){render();return}
+    if(blob.size>MAX_FILE){render();return msgBox('Голосовое получилось больше 300 КБ, не сохранено.')}
+    const fr=new FileReader();fr.onload=()=>{const e=pushMsg({from:ME,...recTarget,kind:'voice',data:fr.result,dur,size:blob.size});render();if(e)msgBox(e)};fr.readAsDataURL(blob)};
+  rec.start();render();
+  recTimer=setInterval(()=>{recSec++;if(recSec>=MAX_VOICE_SEC&&rec)rec.stop();else{const b=document.querySelector('[data-act=voice]');if(b)b.textContent='■ Стоп '+recSec+' с'}},1000);
+}
+document.getElementById('fileIn').addEventListener('change',e=>{
+  const f=e.target.files[0];e.target.value='';if(!f||!st.chatWith)return;
+  if(f.size>MAX_FILE)return msgBox(`Файл ${f.name} весит ${kb(f.size)}. В прототипе можно до 300 КБ.`);
+  const fr=new FileReader();fr.onload=()=>{const voice=/^audio\//.test(f.type);const err=pushMsg({from:ME,...chatTarget(),kind:voice?'voice':'file',data:fr.result,fileName:f.name,size:f.size});render();if(err)msgBox(err)};fr.readAsDataURL(f);
+});
+
+document.getElementById('videoIn').addEventListener('change',async e=>{
+  const f=e.target.files[0],l=L(e.target.dataset.id);e.target.value='';if(!f||!l||l.teacherId!==ME)return;if(!started(l))return msgBox('Видео можно загрузить после начала урока.');
+  if(!/^video\//.test(f.type))return msgBox('Выберите видеофайл (mp4, mov, webm…).');
+  if(f.size>MAX_VIDEO)return msgBox(`Видео весит ${Math.round(f.size/1048576)} МБ. В прототипе можно до 500 МБ.`);
+  const err=document.getElementById('videoErr');if(err)err.textContent='Загружаю видео…';
+  const id='v_'+uid(),old=l.videoFileId;
+  try{await putFile(id,f)}catch(x){if(err)err.textContent='';return msgBox('Не удалось сохранить видео: в памяти устройства не хватает места или браузер запретил хранение.')}
+  /* не теряем то, что учитель уже набрал в журнале */
+  const fm=document.getElementById('lessonForm');if(fm){const fd=new FormData(fm);for(const k of['topic','homework']){const v=(fd.get(k)||'').trim();if(v)l[k]=v}}
+  l.videoFileId=id;l.videoName=f.name;l.videoSize=f.size;l.videoAt=nowIso();if(old)delFile(old);save();render();
+});
+async function attachVideo(){const v=document.getElementById('lessonVideo');if(!v)return;
+  try{const b=await getFile(v.dataset.id);if(videoUrlObj)URL.revokeObjectURL(videoUrlObj);if(!b){v.outerHTML='<p class="bad">Файл видео не найден на этом устройстве.</p>';return}videoUrlObj=URL.createObjectURL(b);v.src=videoUrlObj}
+  catch(x){v.outerHTML='<p class="bad">Видео недоступно: браузер запретил хранение файлов.</p>'}}
+const A={
+  logout:()=>confirmBox('Выйти из кабинета?',()=>{ME=null;try{sessionStorage.removeItem(SESSION)}catch(e){}st={...st,detail:null,lesson:null,chatWith:null};back=[]}),
+  demoLogin:id=>login(id),
+  detail:id=>go(view(),()=>{st.detail=id}),
+  back:()=>goBack(),
+  tab:v=>{const[k,x]=v.split(':');st[k]=x;if(k==='chatTab')st.chatWith=null;render()},
+  dayShift:n=>{n=Number(n);st.day=n?ymd(addDays(parseYmd(st.day||today()),n)):'';if(st.day===today())st.day='';render()},
+  scrollTo:id=>document.getElementById(id)?.scrollIntoView({behavior:'smooth'}),
+  goTile:v=>{if(v==='chat'){const firstP=role=>db.messages.find(m=>!m.groupId&&m.to===ME&&!m.readAt&&U(m.from)?.role===role);
+      const g=[...new Set([...myGroups(),...subGroups(ME)])].find(g=>unreadG(ME,g.id));let tab='students',w=null,m;
+      if(m=firstP('director')){tab='director';w='p:'+m.from}else if(g){tab='groups';w='g:'+g.id}else if(m=firstP('student')){w='p:'+m.from}else if(m=firstP('care')){tab='care';w='p:'+m.from}
+      return go('chat',()=>{st.chatTab=tab;st.chatWith=w})}
+    go(v,()=>{st.detail=null})},
+  openLesson:id=>go('home',()=>{st.lesson=id}),
+  chatWith:k=>{const role=U(k.slice(2))?.role,tab=k.startsWith('g:')?'groups':role==='director'?'director':role==='care'?'care':'students';if(view()==='chat'){st.chatWith=k;st.chatTab=tab;render()}else go('chat',()=>{st.chatWith=k;st.chatTab=tab;st.detail=null})},
+  pickFile:()=>document.getElementById('fileIn').click(),
+  voice:()=>toggleVoice(),
+  startLesson:id=>{const l=L(id),link=lessonLink(l);if(!okLink(link))return msgBox('Нет ссылки на урок. Добавьте её в профиле или в уроке.');
+    if(l.date!==today())return msgBox('Начать можно только сегодняшний урок.');
+    if(!l.startedAt){l.startedAt=nowIso();save()}setTimeout(render,0)},
+  sendLink:id=>{const l=L(id),e=sendLinkFor(l);render();msgBox(e||(l.groupId?'Ссылка отправлена в чат группы '+(G(l.groupId)?.name||''):'Ссылка отправлена ученику '+(U(l.studentId)?.name||'')))},
+  lessonLink:id=>{const l=L(id);openForm('Ссылка только для этого урока',[{name:'link',label:'Ссылка (Zoom, Meet и т.п.)',type:'url',req:1}],{link:l.link||''},d=>{if(!okLink(d.link))return'Ссылка должна начинаться с http:// или https://';l.link=d.link})},
+  videoPick:id=>{const f=document.getElementById('videoIn');f.dataset.id=id;f.click()},
+  videoReplace:id=>A.videoPick(id),
+  videoDelete:id=>confirmBox('Удалить видео этого урока?',()=>{const l=L(id);if(l.videoFileId)delFile(l.videoFileId);l.videoFileId=l.videoName=l.videoSize=null;if(!l.videoUrl)l.videoAt=null}),
+  lessonLinkReset:id=>{const l=L(id);l.link=null;save();render()},
+  editZoom:()=>{const u=meU();openForm('Постоянная ссылка на урок',[{name:'zoomLink',label:'Ссылка',type:'url',req:1}],u,d=>{if(!okLink(d.zoomLink))return'Ссылка должна начинаться с http:// или https://';u.zoomLink=d.zoomLink})},
+  notHeld:id=>{const l=L(id);if(!started(l))return msgBox('Урок ещё не начался');openForm('Урок не состоялся',[{name:'reason',label:'Причина (увидит руководитель)',type:'textarea',req:1}],{},d=>{l.notConductedAt=nowIso();l.notConductedReason=d.reason;l.conductedAt=null;l.rate=null;l.price=null;l.studentIds=null})},
+  reqMove:id=>{const l=L(id);if(started(l))return msgBox('Урок уже начался');if(pendingReq(id))return msgBox('По этому уроку уже есть заявка');
+    openForm('Перенести урок '+ruDate(l.date)+' '+l.time,[{name:'newDate',label:'Новая дата',type:'date',req:1},{name:'newTime',label:'Новое время',type:'time',req:1},{name:'reason',label:'Причина (увидит руководитель)',type:'textarea',req:1}],{newDate:l.date,newTime:l.time},d=>{
+      if(d.newDate<today()||d.newDate===today()&&toMin(d.newTime)<=nowMin())return'Новое время уже прошло';
+      if(d.newDate===l.date&&d.newTime===l.time)return'Укажите другую дату или время';
+      const c=lessonClash(l,d.newDate,d.newTime);if(c)return`Пересекается с уроком ${c.time} (${who(c)})`;
+      db.changeRequests.push({id:uid(),teacherId:ME,lessonId:l.id,kind:'move',oldDate:l.date,oldTime:l.time,newDate:d.newDate,newTime:d.newTime,reason:d.reason,status:'pending',reviewComment:'',createdAt:nowIso(),reviewedAt:null})})},
+  reqCancel:id=>{const l=L(id);if(started(l))return msgBox('Урок уже начался');if(pendingReq(id))return msgBox('По этому уроку уже есть заявка');
+    openForm('Отменить урок '+ruDate(l.date)+' '+l.time,[{name:'reason',label:'Причина (например, болезнь)',type:'textarea',req:1}],{},d=>{
+      db.changeRequests.push({id:uid(),teacherId:ME,lessonId:l.id,kind:'cancel',oldDate:l.date,oldTime:l.time,reason:d.reason,status:'pending',reviewComment:'',createdAt:nowIso(),reviewedAt:null})})},
+  addNote:sid=>openForm('Заметка: '+(U(sid)?.name||''),[{name:'text',label:'Заметка (видите вы и руководитель)',type:'textarea',req:1}],{},d=>{if(U(sid)?.teacherId!==ME)return'Это не ваш ученик';db.notes.push({id:uid(),teacherId:ME,studentId:sid,text:d.text,at:nowIso()})}),
+  readRemark:id=>{const r=db.checks.find(x=>x.id===id);r.teacherReadAt=nowIso();save();render()},
+  /* симуляция */
+  simSlot:()=>{const opts=[...myGroups().map(g=>['g:'+g.id,'Группа '+g.name]),...myStudents().filter(s=>!s.groupId).map(s=>['s:'+s.id,s.name+' (индив.)'])];
+    openForm('Руководитель: урок в расписание',[{name:'who',label:'С кем',type:'select',req:1,opts,empty:'У учителя нет учеников и групп'},{name:'day',label:'День недели',type:'select',req:1,opts:DAYS_FULL.map((d,i)=>[i,d])},{name:'time',label:'Начало',type:'time',req:1},{name:'dur',label:'Длительность, мин',type:'number',req:1}],{day:0,time:'10:00',dur:45},d=>{
+      const[k,id]=d.who.split(':');const s={teacherId:ME,day:Number(d.day),time:d.time,dur:Number(d.dur),groupId:k==='g'?id:null,studentId:k==='s'?id:null};
+      if(!(Number.isInteger(s.dur)&&s.dur>0&&s.dur<=240))return'Длительность от 1 до 240 минут';const c=slotClash(s);if(c)return`Пересекается с ${DAYS_FULL[c.day]} ${c.time} (${who(c)})`;
+      db.slots.push({id:uid(),...s,status:'approved',reviewComment:'',createdAt:nowIso(),reviewedAt:nowIso(),createdBy:DIRECTOR});ensureLessons(db)})},
+  simApproveSlot:id=>{const s=db.slots.find(x=>x.id===id),c=slotClash(s,id);if(c&&c.status==='approved')return msgBox('Пересекается с утверждённым уроком '+c.time);s.status='approved';s.reviewedAt=nowIso();ensureLessons(db);save();render()},
+  simRejectSlot:id=>{const s=db.slots.find(x=>x.id===id);openForm('Отклонить заявку',[{name:'c',label:'Причина (увидит учитель)',type:'textarea',req:1}],{},d=>{s.status='rejected';s.reviewComment=d.c;s.reviewedAt=nowIso()})},
+  simApproveReq:id=>{const r=db.changeRequests.find(x=>x.id===id),l=L(r.lessonId);
+    if(r.kind==='removeSlot'){const s=db.slots.find(x=>x.id===r.slotId);if(s){s.status='rejected';s.reviewComment='Снят по заявке учителя';s.reviewedAt=nowIso();dropFuture(s.id)}}
+    else{if(!l)return msgBox('Урок не найден');if(started(l)||l.conductedAt)return msgBox('Урок уже начался, заявку нельзя одобрить');
+      if(r.kind==='cancel')l.cancelledAt=nowIso();
+      else{const c=lessonClash(l,r.newDate,r.newTime);if(c)return msgBox('Новое время пересекается с уроком '+c.time+' ('+who(c)+')');l.origDate=l.origDate||l.date;l.date=r.newDate;l.time=r.newTime}}
+    r.status='approved';r.reviewedAt=nowIso();save();render()},
+  simRejectReq:id=>{const r=db.changeRequests.find(x=>x.id===id);openForm('Отклонить заявку',[{name:'c',label:'Причина (увидит учитель)',type:'textarea',req:1}],{},d=>{r.status='rejected';r.reviewComment=d.c;r.reviewedAt=nowIso()})},
+  simPay:()=>openForm('Выплата учителю',[{name:'amount',label:'Сумма, ₽',type:'number',req:1},{name:'date',label:'Дата',type:'date',req:1},{name:'comment',label:'Комментарий'}],{date:today()},d=>{if(!(Number(d.amount)>0))return'Сумма должна быть больше 0';db.payments.push({id:uid(),kind:'to_teacher',userId:ME,userName:meU().name,amount:Number(d.amount),date:d.date,comment:d.comment})}),
+  simRate:()=>openForm('Ставка за урок',[{name:'rate',label:'₽ за проведённый урок',type:'number',req:1}],{rate:rateOf(meU())},d=>{const n=Number(d.rate);if(!(n>0&&n<=100000))return'Укажите ставку больше 0';meU().rate=n}),
+  simMsg:from=>{const to=from===DIRECTOR?ME:ME;openForm('Сообщение учителю от '+(U(from).role==='director'?'руководителя':U(from).name),[{name:'text',label:'Текст',type:'textarea',req:1}],{},d=>pushMsg({from,to,text:d.text})||undefined)},
+  simGroupMsg:sid=>{const s=U(sid);openForm('Сообщение в чат группы '+(G(s.groupId)?.name||'')+' от '+s.name,[{name:'text',label:'Текст',type:'textarea',req:1}],{},d=>pushMsg({from:sid,groupId:s.groupId,text:d.text})||undefined)},
+  simCareJoin:id=>{const l=L(id),link=lessonLink(l);db.visits.push({id:uid(),lessonId:l.id,careId:careId(),at:nowIso()});save();msgBox('Отдел заботы подключился к уроку '+l.time+' ('+who(l)+') по ссылке '+(link||'—')+'. Учителю уведомление не приходит.')},
+  simRemark:()=>{const Ls=sortL(myLessons().filter(l=>!l.cancelledAt&&started(l)&&l.date>=ymd(addDays(new Date(),-14)))).reverse(),sc=[5,4,3,2,1].map(n=>[n,String(n)]);
+    openForm('Отдел заботы: проверка урока',[{name:'lessonId',label:'Урок',type:'select',req:1,opts:Ls.map(l=>[l.id,ruDate(l.date)+' '+l.time+' · '+who(l)]),empty:'Нет начавшихся уроков за 2 недели'},{name:'quran',label:'Чтение Корана',type:'select',req:1,opts:sc},{name:'tajweed',label:'Таджвид',type:'select',req:1,opts:sc},{name:'discipline',label:'Дисциплина',type:'select',req:1,opts:sc},{name:'attitude',label:'Отношение к ученикам',type:'select',req:1,opts:sc},{name:'remarks',label:'Замечания',type:'textarea'},{name:'recs',label:'Рекомендации',type:'textarea'}],{},d=>{
+      const l=L(d.lessonId);if(!l)return'Выберите урок';
+      if(!db.visits.some(v=>v.lessonId===l.id))db.visits.push({id:uid(),lessonId:l.id,careId:careId(),at:nowIso()});
+      db.checks.push({id:uid(),lessonId:l.id,careId:careId(),teacherId:ME,quran:+d.quran,tajweed:+d.tajweed,discipline:+d.discipline,attitude:+d.attitude,remarks:d.remarks,recs:d.recs,at:nowIso(),reply:null,teacherReadAt:null})})},
+  simCareMsg:()=>{const c=careId();openForm('Сообщение учителю от отдела заботы',[{name:'text',label:'Текст',type:'textarea',req:1}],{},d=>pushMsg({from:c,to:ME,text:d.text})||undefined)},
+};
+
+function login(id){const u=U(id);if(!u||u.role!=='teacher'||u.archivedAt)return'Неверный логин или пароль';if(u.blockedAt)return msgBox('Аккаунт заблокирован. Обратитесь к руководителю.');
+  ME=id;try{sessionStorage.setItem(SESSION,id)}catch(e){}back=[];st.lesson=null;st.detail=null;st.chatWith=null;if(location.hash){restoring=true;location.hash=''}render();return''}
+
+document.addEventListener('click',e=>{
+  if(e.target.id==='reset'){e.preventDefault();confirmBox('Сбросить все данные к демо-набору? Это затронет и данные кабинета руководителя на этом устройстве.',()=>{db=seed();migrate();snapPrices();st.detail=st.lesson=st.chatWith=null});return}
+  const b=e.target.closest('[data-act]');if(!b||b.disabled)return;
+  if(b.tagName==='A'&&b.dataset.act!=='startLesson')e.preventDefault();
+  A[b.dataset.act]?.(b.dataset.id);
+});
+document.addEventListener('change',e=>{const id=e.target.id;
+  if(id==='day'){st.day=e.target.value&&e.target.value!==today()?e.target.value:'';render();return}
+  if(id==='month'&&e.target.value){st.month=e.target.value;render();return}
+  if(id==='simS'){st.simS=e.target.value;render()}});
+document.addEventListener('submit',e=>{
+  const f=e.target;
+  if(f.id==='loginForm'){e.preventDefault();const lg=document.getElementById('lgLogin').value.trim().toLowerCase(),pw=document.getElementById('lgPass').value;
+    const u=db.users.find(x=>x.role==='teacher'&&!x.archivedAt&&(x.login||'').toLowerCase()===lg&&x.password===pw);
+    if(!u){document.getElementById('lgErr').textContent='Неверный логин или пароль';return}
+    if(u.blockedAt){document.getElementById('lgErr').textContent='Аккаунт заблокирован. Обратитесь к руководителю.';return}login(u.id);return}
+  if(f.id==='sendForm'){e.preventDefault();const v=document.getElementById('msgIn').value.trim();if(!v||!st.chatWith)return;
+    const err=pushMsg({from:ME,...chatTarget(),text:v});render();if(err)return msgBox(err);document.getElementById('msgIn')?.focus();return}
+  if(f.id==='lessonForm'){e.preventDefault();const l=L(f.dataset.id);if(!l||l.teacherId!==ME)return;
+    const act=e.submitter?.value||'save',fd=new FormData(f),err=t=>{document.getElementById('lfErr').textContent=t};
+    const topic=(fd.get('topic')||'').trim(),hw=(fd.get('homework')||'').trim(),vu=(fd.get('videoUrl')||'').trim();
+    if(vu&&!okLink(vu))return err('Ссылка на запись должна начинаться с http:// или https://');
+    const S=lessonStudents(l),att={};if(started(l))S.forEach(s=>{const v=fd.get('att_'+s.id);if(v)att[s.id]=v});
+    if(act==='confirm'||l.conductedAt){if(!started(l))return err('Урок ещё не начался');if(S.some(s=>!att[s.id]))return err('Отметьте посещаемость каждого ученика');if(!topic)return err('Укажите пройденную тему');}
+    if(started(l))l.attendance=att;l.topic=topic;l.homework=hw;
+    if(vu!==(l.videoUrl||'')){l.videoUrl=vu||null;l.videoAt=vu?nowIso():l.videoFileId?l.videoAt:null}
+    if(act==='confirm'&&!l.conductedAt){l.conductedAt=nowIso();l.notConductedAt=null;l.rate=rateOf(meU());l.price=priceOf(l);l.studentIds=studentsOfLesson(db,l).map(u=>u.id)}
+    save();render();if(act==='confirm')msgBox('Проведение урока подтверждено. Начислено '+money(l.rate)+'.')}
+});
+window.addEventListener('hashchange',()=>{if(restoring){restoring=false;render();return}back=[];st.detail=null;st.lesson=null;render()});
+setInterval(()=>{if(!dlg.open&&!rec&&ME&&view()==='home'&&!st.lesson)render()},60000);
+migrate();snapPrices();purgeOld();ensureLessons(db);save();render();
+}
+</script>
+</body>
+</html>
